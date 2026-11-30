@@ -24,7 +24,7 @@ jobs:
           {
             echo "### published $IMG"
             echo '```'
-            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | head -4
+            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | grep -P "^\S|\tmod\t|-ldflags|vcs\.(revision|modified)"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -61,7 +61,6 @@ jobs:
             echo "### ${{ matrix.variant }} @ ${GITHUB_SHA:0:12}"
             echo "highest tag reachable in checkout: $(git tag --merged HEAD | sort -V | tail -1)"
             echo '```'
-            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | head -4
-            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | grep -E 'vcs\.(revision|modified)'
+            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | grep -P "^\S|\tmod\t|-ldflags|vcs\.(revision|modified)"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
