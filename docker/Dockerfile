@@ -38,6 +38,10 @@ COPY internal/ internal/
 COPY Makefile Makefile
 COPY *.mk .
 
+# Copy git metadata so that "go build" can read the release tags
+# and embed the correct module version in the binary.
+COPY .git .git
+
 # Build
 ARG VERSION="unknown"
 ARG GIT_COMMIT="unknown"

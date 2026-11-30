@@ -1,0 +1,67 @@
+# TEST ONLY (fork): show which module version "go build" embeds in the
+# gpu-operator binary for different checkout and Dockerfile setups.
+name: version-stamp-test
+
+on:
+  push:
+    branches:
+      - release-26.7
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  published-baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect the released v26.7.3 image
+        run: |
+          IMG=nvcr.io/nvidia/gpu-operator:v26.7.3
+          docker pull --quiet --platform linux/amd64 "$IMG"
+          id=$(docker create --platform linux/amd64 "$IMG")
+          docker cp "$id:/usr/bin/gpu-operator" ./gpu-operator
+          {
+            echo "### published $IMG"
+            echo '```'
+            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | head -4
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: current            # today: shallow checkout, no .git in Docker build
+            fetch_depth: 1
+            git_in_docker: false
+          - variant: fetch-tags-only    # doc 2.1 as written
+            fetch_depth: 0
+            git_in_docker: false
+          - variant: fetch-tags+git     # doc 2.1 + COPY .git in Dockerfile
+            fetch_depth: 0
+            git_in_docker: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ matrix.fetch_depth }}
+      - name: Remove COPY .git from Dockerfile
+        if: ${{ !matrix.git_in_docker }}
+        run: sed -i '/^COPY .git .git$/d' docker/Dockerfile
+      - name: Build the builder stage
+        run: docker build --quiet --target builder -f docker/Dockerfile -t vtest .
+      - name: Report embedded version
+        run: |
+          id=$(docker create vtest)
+          docker cp "$id:/workspace/gpu-operator" ./gpu-operator
+          {
+            echo "### ${{ matrix.variant }} @ ${GITHUB_SHA:0:12}"
+            echo "highest tag reachable in checkout: $(git tag --merged HEAD | sort -V | tail -1)"
+            echo '```'
+            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | head -4
+            docker run --rm -v "$PWD:/w" golang:1.27.3 go version -m /w/gpu-operator | grep -E 'vcs\.(revision|modified)'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
