@@ -29,6 +29,7 @@ IMAGE_NAME := $(REGISTRY)/gpu-operator
 endif
 
 IMAGE_TAG ?= $(VERSION)
+BINARY_VERSION ?= $(VERSION)
 IMAGE = $(IMAGE_NAME):$(IMAGE_TAG)
 BUILDIMAGE ?= $(IMAGE_NAME):$(IMAGE_TAG)-build
 
@@ -302,12 +303,19 @@ ALL_TARGETS := $(PUSH_TARGETS) $(BUILD_TARGETS) $(TEST_TARGETS) docker-image
 
 build-%: DOCKERFILE = $(CURDIR)/docker/Dockerfile
 
+# CI publishes images by commit and embeds the closest release tag in the binaries.
+.PHONY: ci-build-image
+ci-build-image:
+	binary_version=$$(git describe --tags --match 'v[0-9]*' --always --abbrev=8) && \
+		$(MAKE) build-image BINARY_VERSION="$$binary_version"
+
 build-image:
 		$(DOCKER) build --pull \
 		$(DOCKER_BUILD_OPTIONS) \
 		$(DOCKER_BUILD_PLATFORM_OPTIONS) \
 		--tag $(IMAGE) \
 		--build-arg VERSION="$(VERSION)" \
+		--build-arg BINARY_VERSION="$(BINARY_VERSION)" \
 		--build-arg GIT_COMMIT="$(GIT_COMMIT)" \
 		--build-arg GIT_COMMIT_SHA_FULL="$(GIT_COMMIT_SHA_FULL)" \
 		--build-arg BUILD_TIMESTAMP="$(shell date -u +"%Y-%m-%dT%H:%M:%SZ")" \

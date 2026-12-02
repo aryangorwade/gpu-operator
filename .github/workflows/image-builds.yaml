@@ -87,6 +87,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         name: Check out code
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Login to GitHub Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
@@ -106,8 +107,7 @@ jobs:
           GOPROXY: ${{ steps.setup-go-proxy.outputs.goproxy-url }}
           LABEL_IMAGE_SOURCE: ${{ needs.variables.outputs.label_image_source }}
         run: |
-          echo "${VERSION}"
-          make build-image
+          make ci-build-image
 
   build-gpu-operator-amd64:
     needs: [variables]
@@ -121,6 +121,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         name: Check out code
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Login to GitHub Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
@@ -140,8 +141,7 @@ jobs:
           GOPROXY: ${{ steps.setup-go-proxy.outputs.goproxy-url }}
           LABEL_IMAGE_SOURCE: ${{ needs.variables.outputs.label_image_source }}
         run: |
-          echo "${VERSION}"
-          make build-image
+          make ci-build-image
 
   build-multi-arch-images:
     needs: [variables, build-gpu-operator-arm64, build-gpu-operator-amd64]
