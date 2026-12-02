@@ -1,0 +1,107 @@
+name: RC binary version rehearsal
+run-name: Verify GPU Operator binary on ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [rehearsal/release-26.7-v26.7.5]
+    tags: [v26.7.5-rc.1, v26.7.5]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'aryangorwade/gpu-operator'
+    name: Verify linux/${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      BASELINE: ${{ github.ref_type == 'branch' && github.event.created }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # On branch creation, reproduce the unmodified upstream image build.
+          ref: ${{ (github.ref_type == 'branch' && github.event.created) && 'dd9e4347feefa8e46622c78b8bd799820710bf10' || github.sha }}
+          fetch-depth: ${{ (github.ref_type == 'branch' && github.event.created) && 1 || 0 }}
+          persist-credentials: false
+
+      - name: Build and inspect the binary shipped by the operator Dockerfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          image_tag="${commit:0:8}-$ARCH"
+          image="gpu-operator-rehearsal:$image_tag"
+          evidence="$RUNNER_TEMP/rc-evidence"
+          mkdir -p "$evidence"
+
+          verify() {
+            local phase=$1 target=$2 expected=$3
+            local described image_id binary status message version module digest
+            described=$(git describe --tags --match 'v[0-9]*' --always --abbrev=8)
+            make "$target" IMAGE_NAME=gpu-operator-rehearsal VERSION="$image_tag" \
+              DOCKER_BUILD_PLATFORM_OPTIONS="--platform=linux/$ARCH" DOCKER_BUILD_OPTIONS='--target builder --load'
+            image_id=$(docker create "$image")
+            binary="$RUNNER_TEMP/gpu-operator-$phase"
+            docker cp "$image_id:/workspace/gpu-operator" "$binary"
+            docker rm "$image_id" > /dev/null
+
+            # Startup prints the embedded version before it needs a namespace or a cluster.
+            status=0
+            env -u OPERATOR_NAMESPACE "$binary" > "$RUNNER_TEMP/operator.log" 2>&1 || status=$?
+            test "$status" = 1
+            jq -se 'any(.[]; .msg | contains("OPERATOR_NAMESPACE environment variable not set"))' "$RUNNER_TEMP/operator.log" > /dev/null
+            message=$(jq -ser 'map(.msg) | map(select(startswith("version: "))) | .[0]' "$RUNNER_TEMP/operator.log")
+            version=${message#version: }
+            version=${version%%, commit:*}
+            module=$(docker run --rm "$image" go version -m /workspace/gpu-operator | awk '$1 == "mod" && $2 == "github.com/NVIDIA/gpu-operator" {print $3}')
+            test -n "$module"
+            digest=$(sha256sum "$binary" | cut -d' ' -f1)
+            jq -n --arg phase "$phase" --arg arch "$ARCH" --arg sha "$commit" --arg describe "$described" \
+              --arg startup "$message" --arg version "$version" --arg module "$module" --arg sha256 "$digest" \
+              '{phase:$phase, arch:$arch, commit:$sha, git_describe:$describe, startup:$startup, operator_version:$version, go_main_module:$module, binary_sha256:$sha256}' \
+              | tee "$evidence/$phase.json"
+            printf '| %s | `%s` | `%s` | `%s` |\n' "$phase" "$described" "$version" "$module" >> "$GITHUB_STEP_SUMMARY"
+            test "$version" = "$expected"
+            if [[ "$phase" == final || "$phase" == merge ]]; then
+              gzip -n -c "$binary" > "$evidence/gpu-operator-linux-$ARCH.gz"
+            fi
+          }
+
+          printf '| Build | Git description | Operator startup | Go main module |\n|---|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$BASELINE" == true ]]; then
+            verify baseline build-image "$image_tag"
+            if [[ "$ARCH" == amd64 ]]; then
+              git fetch --unshallow --tags origin
+              test "$(git describe --tags --exact-match)" = v26.7.3
+              verify fetch-only build-image "$image_tag"
+            fi
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$(git describe --tags --exact-match)" = "$GITHUB_REF_NAME"
+            phase=rc
+            if [[ "$GITHUB_REF_NAME" == v26.7.5 ]]; then phase=final; fi
+            verify "$phase" ci-build-image "$GITHUB_REF_NAME"
+          else
+            rc=v26.7.5-rc.1
+            git merge-base --is-ancestor "$rc" HEAD
+            count=$(git rev-list --count "$rc..HEAD")
+            test "$count" -gt 0
+            verify merge ci-build-image "$rc-$count-g$(git rev-parse --short=8 HEAD)"
+          fi
+
+      - name: Save version evidence and binaries
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: gpu-operator-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/rc-evidence/
+          if-no-files-found: error
+          compression-level: 0
